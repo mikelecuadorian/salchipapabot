@@ -89,6 +89,7 @@ DESTINATARIO = "antonio.morales@cnel.gob.ec"   # Ing. Gustavo Antonio Morales, C
 # confirmar antes que el buzón esté operativo: si vuelve a existir, quitarla.
 BUZONES_MUERTOS = {
     "callcentergye@cnel.gob.ec",
+    "teleoperador@cnel.gob.ec",   # rebota — Miguel 14-nov-2026
 }
 SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 587
@@ -372,9 +373,56 @@ def enviar_correo(asunto_original, cuerpo, correo_id=None):
             s.starttls()
             s.login(REMITENTE, SMTP_PASS)
             s.send_message(msg)
-        return True, "ok"
     except Exception as e:
         return False, str(e)
+
+    # Etiquetar el correo recién enviado con IA-MIGUELON (requisito Miguel 2026-11-17).
+    # Gmail tarda unos segundos en reflejar el envío por IMAP → reintentos cortos.
+    _etiquetar_enviado(msg["Subject"])
+    return True, "ok"
+
+
+def _etiquetar_enviado(asunto, intentos=4, espera=6):
+    """Copia a la etiqueta IA-MIGUELON el correo recién enviado.
+
+    Best-effort: si falla NO invalida el envío (ya salió). Devuelve True/False.
+    Busca por asunto exacto en [Gmail]/Enviados y copia SOLO el UID más alto
+    (el recién enviado), para no marcar respuestas previas del mismo hilo.
+    """
+    import time
+    asunto_limpio = (asunto or "").strip()
+    if not asunto_limpio:
+        return False
+    for n in range(intentos):
+        try:
+            if n:
+                time.sleep(espera)
+            raw = himalaya(["envelope", "list", "-a", CUENTA,
+                            "--folder", "[Gmail]/Enviados",
+                            "--page-size", "15", "--output", "json"], timeout=90)
+            import json as _json
+            envelopes = _json.loads(raw or "[]")
+            # coincidencia por asunto normalizado y ordenar por UID (el mayor = el nuevo)
+            objetivo = asunto_limpio.lower().strip()
+            cands = []
+            for env in envelopes:
+                subj = (env.get("subject") or "").lower().strip()
+                if subj == objetivo:
+                    try:
+                        cands.append(int(env.get("id")))
+                    except (TypeError, ValueError):
+                        continue
+            if not cands:
+                continue
+            nuevo = str(max(cands))
+            himalaya(["message", "copy", "-a", CUENTA,
+                      "-f", "[Gmail]/Enviados", "IA-MIGUELON", nuevo], timeout=90)
+            print(f"     🏷️ etiquetado IA-MIGUELON (uid {nuevo})")
+            return True
+        except Exception as e:
+            if n == intentos - 1:
+                print(f"     ⚠️ no se pudo etiquetar IA-MIGUELON: {str(e)[:120]}")
+    return False
 
 
 def horario_laboral():
@@ -783,7 +831,12 @@ def correo_ejecutada(rec, gt, ahora, nota_origen=None):
         f"📅 Fecha ejecución: {fecha_ej}\n"
         f"🔢 Cuenta contrato: {cuenta_ej}\n"
         f"{SEP}\n"
-        f"📝 Observación:\n{obs}\n\n"
+        f"📝 Observación:\n{obs}\n"
+        f"{SEP}\n"
+        f"📌 Estado: EJECUTADA el {fecha_ej} — trámite ejecutado en campo "
+        f"(pendiente cierre técnico)\n"
+        f"Se notificará automáticamente al registrarse el cierre "
+        f"técnico en ACIIS/SAP.\n\n"
         + FIRMA.format(fecha=ahora)
     )
 
@@ -1092,6 +1145,47 @@ def main():
         if ya:
             # A partir de aquí la clave buena es la que ya está en la fila.
             clave_orden = ya["numero_orden"]
+
+            # ── 🔒 ESTADO TERMINAL: CERRADA_ENVIADA / IGNORADA_* (decisión de Miguel) ──
+            # El ciclo de una orden son 3 correos y termina en el CIERRE. Una vez que
+            # el cierre técnico YA se notificó a CNEL, la orden está concluida: no debe
+            # volver a tocarse NUNCA, ni aunque SAP retroceda o la orden reaparezca
+            # con otra etapa. Se corta aquí, antes de cualquier consulta a las tablas.
+            #
+            # Motivo medido: 90013500 y 90012586 recibieron el CIERRE el 13-nov 20:42
+            # (SAP cerró técnico), SAP retrocedió a EN_TRATAMIENTO el 14-nov 08:42 y
+            # las cuadrillas ejecutaron DESPUÉS. Sin este candado, el barrido volvía a
+            # verlas como "ejecutada sin avisar" y habría reabierto un ciclo cerrado.
+            #
+            # IGNORADA_* (2026-11-15): correos que por decisión de Miguel no se
+            # responden nunca (entrega de medidor a laboratorio, etc.). Entraron a la
+            # cola por versiones viejas del filtro R3 que no miraban el cuerpo o no
+            # cubrían el artículo "el". Quedan dormidos de largo.
+            #   IGNORADA_ENTREGA_MEDIDOR — R3: entrega de medidor a laboratorio
+            estado_actual = (ya["estado"] or "")
+            if estado_actual == "CERRADA_ENVIADA" or estado_actual.startswith("IGNORADA_"):
+                if args.verbose:
+                    etiqueta = ("ciclo cerrado" if estado_actual == "CERRADA_ENVIADA"
+                                else "ignorada de largo")
+                    print(f"  [{cid}] 🔒 {etiqueta} ({estado_actual}"
+                          + (f" {ya['enviado_cierre']}" if estado_actual == "CERRADA_ENVIADA" else "")
+                          + ") — no se toca")
+                stats["ya_enviado"] += 1
+                continue
+            if (ya["enviado_cierre"] or "").strip() not in ("", "BLOQUEO_TEMP"):
+                # Red de seguridad: aunque el estado no se haya marcado, si la columna
+                # del cierre tiene fecha, el ciclo terminó. Se marca y se salta.
+                con.execute("""UPDATE seguimiento_orden_correo
+                                  SET estado='CERRADA_ENVIADA',
+                                      actualizado_en=datetime('now','localtime')
+                                WHERE numero_orden=? AND estado<>'CERRADA_ENVIADA'""",
+                            (clave_orden,))
+                con.commit()
+                if args.verbose:
+                    print(f"  [{cid}] 🔒 cierre ya enviado ({ya['enviado_cierre']}) — cerrada")
+                stats["ya_enviado"] += 1
+                continue
+
             # Los casos NO_ENCONTRADA y ORDEN_NO_LLEGO deben seguir evaluándose
             # cada hora hasta que aparezcan en la BD o se dispare el aviso de 48 h.
             # ORDEN_NO_LLEGO (2026-11-14) es el mismo comportamiento: la orden
@@ -1538,11 +1632,33 @@ def main():
                        "EN_PROCESO": "enviado_en_proceso",
                        "EJECUTADA": "enviado_ejecutada",
                        "CERRADA": "enviado_cierre"}[etapa]
+                # ── etapa_actual / ultima_etapa_avisada (21-nov-2026) ───────────
+                # Antes este UPDATE solo ponía el sello de la etapa y dejaba
+                # `etapa_actual` congelada en lo que trajo ACIIS al inicio (casi
+                # siempre ASIGNADA). Medido: 11 filas con el aviso EN_PROCESO
+                # enviado seguían diciendo ASIGNADA, 26 con EJECUTADA enviado y
+                # 69 con el cierre enviado. Como `revisar_pendientes_bd.py` y el
+                # informe leen `etapa_actual`, reportaban como pendiente un
+                # trámite ya avisado.
+                #
+                # Se guardan DOS cosas (decisión de Miguel):
+                #  · etapa_actual        = etapa REAL según ACIIS/SAP en este
+                #    momento (CERRADA si hay cierre técnico, EJECUTADA si hay
+                #    trámite ejecutado, EN_PROCESO si no). Refleja el mundo.
+                #  · ultima_etapa_avisada = la etapa que efectivamente se
+                #    notificó a CNEL. Deja rastro de nuestra palabra.
+                # Ninguna de las dos sustituye al sello anti-reenvío de abajo:
+                # ese sigue siendo el único candado.
+                etapa_real = ("CERRADA" if sap
+                              else "EJECUTADA" if gt
+                              else ("EN_PROCESO" if etapa == "EN_PROCESO" else etapa))
                 con.execute(f"""UPDATE seguimiento_orden_correo
                                 SET {col} = datetime('now','localtime'),
+                                    etapa_actual = ?,
+                                    ultima_etapa_avisada = ?,
                                     actualizado_en = datetime('now','localtime')
                               WHERE numero_orden = ?""",
-                            (clave_orden,))
+                            (etapa_real, etapa, clave_orden))
                 con.commit()
                 _to, _cc = destinatarios_original(cid)
                 print(f"  📤 ENVIADO → To: {', '.join(_to)}"
