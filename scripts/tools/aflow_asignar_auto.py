@@ -548,13 +548,28 @@ def main():
                 btn.click(timeout=15000)
                 pg.wait_for_timeout(T["login_post"])
 
-                pg.evaluate(
-                    """()=>{document.querySelectorAll('div.grid-app').forEach(e=>{
-                       const t=e.querySelector('.title');
-                       if(t&&/AFlow/i.test(t.innerText)){const r=e.getBoundingClientRect();
-                         e.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,view:window,
-                           clientX:r.left+r.width/2,clientY:r.top+r.height/2}));}});}"""
-                )
+                # 17-dic-2026: el home tardó ~13s en pintar las tarjetas
+                # (cascarón de 1.6KB a los 5s). Antes se hacía UN solo clic a
+                # los 7s y si la tarjeta no había pintado el forEach no hacía
+                # nada -> "iframe no apareció" y reintento de login que ya no
+                # encontraba #usuario (ya estás dentro). Esperar a los
+                # grid-app y reintentar el clic hasta que aparezca el iframe.
+                tile_ok = False
+                for _ in range(30):                     # hasta 45s
+                    try:
+                        pg.wait_for_selector("div.grid-app", timeout=3000)
+                        tile_ok = True
+                        break
+                    except Exception:
+                        continue
+                if tile_ok:
+                    pg.evaluate(
+                        """()=>{document.querySelectorAll('div.grid-app').forEach(e=>{
+                           const t=e.querySelector('.title');
+                           if(t&&/AFlow/i.test(t.innerText)){const r=e.getBoundingClientRect();
+                             e.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,view:window,
+                               clientX:r.left+r.width/2,clientY:r.top+r.height/2}));}});}"""
+                    )
                 pg.wait_for_timeout(T["tile_post"])
 
                 for _ in range(T["iframe_reintentos"]):
@@ -579,6 +594,16 @@ def main():
             b.close()
             sys.exit(5)
         log(f"✅ Login OK ({time.time()-t0:.0f}s)")
+        # 17-dic-2026: el iframe puede aparecer VACÍO y pintar los nodos
+        # (span.title-nodo) ~5-9s después. Antes se buscaba el nodo a los 1.5s
+        # -> "nodo no encontrado" falso. Esperar a que pinte.
+        for _ in range(12):
+            try:
+                if fr.evaluate("()=>document.querySelectorAll('span.title-nodo,div.collapsible-header').length") > 0:
+                    break
+            except Exception:
+                pass
+            fr.wait_for_timeout(2500)
         fr.wait_for_timeout(1500)
 
         # ── 2. Buscar en Por Planificar Med ─────────────────────────────

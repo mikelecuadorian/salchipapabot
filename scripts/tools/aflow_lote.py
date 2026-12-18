@@ -90,8 +90,18 @@ def leer_estado_bd(tramites):
 
 
 def limpiar_overlays(fr):
-    fr.evaluate("()=>{document.querySelectorAll('.lean-overlay').forEach(o=>{"
-                "if(o.getBoundingClientRect().width>0)o.remove();});}")
+    """Quita overlays residuales. NO quitar el del PLANIFICADOR abierto.
+
+    ⚠️ 2026-10-27: esta función borraba TODOS los `.lean-overlay` visibles y se
+    llama desde `filtrar_tramite` cuando el click falla. Si el modal del
+    planificador estaba legítimamente abierto, le quitábamos el overlay y el
+    wizard quedaba huérfano: el filtro seguía inaccesible y el trámite se
+    perdía como PEND sin actuar. Ahora se cierra el planificador ANTES (ver
+    `procesar`) y aquí se protege su overlay por si acaso.
+    """
+    fr.evaluate("""()=>{const mod=document.getElementById('modalPlanificador');
+      document.querySelectorAll('.lean-overlay').forEach(o=>{
+        if(o.getBoundingClientRect().width>0 && !(mod && mod.contains(o))) o.remove();});}""")
 
 
 def cerrar_modal_error(fr):
@@ -144,7 +154,16 @@ def abrir_sesion(p, log=print):
     pg.wait_for_timeout(2000)
     pg.fill("#usuario", USER); pg.fill("#clave", PASS)
     pg.query_selector('button:has-text("INICIAR SESIÓN")').click(timeout=8000)
-    pg.wait_for_timeout(6000)
+    # ANTES: pg.wait_for_timeout(6000) fijo. El 17-dic-2026 el portal empezó a
+    # tardar ~13 s en pintar el home (a los 5 s el HTML era el cascarón de 1.6 KB
+    # y a los ~13 s recién aparecían los 4 `div.grid-app`). Con el sleep corto el
+    # clic a AFlow no encontraba nada y el iframe nunca aparecía ("iframe del
+    # portal no apareció tras 30s"). Ahora se ESPERA a los grid-app con
+    # wait_for_selector y timeout largo, y solo se cae si de verdad no llegan.
+    try:
+        pg.wait_for_selector("div.grid-app", timeout=45000)
+    except Exception as e:
+        log(f"# aviso: grid-app no apareció en 45s ({e})")
     log("# cargando AFlow…")
     pg.evaluate("""()=>{document.querySelectorAll('div.grid-app').forEach(e=>{const t=e.querySelector('.title');
       if(t&&/AFlow/i.test(t.innerText)){const r=e.getBoundingClientRect();
@@ -162,6 +181,17 @@ def abrir_sesion(p, log=print):
     if fr is None:
         b.close()
         raise RuntimeError("iframe del portal no apareció tras 30s")
+    # 17-dic-2026: el iframe puede aparecer vacío y pintar los nodos ~5-9 s
+    # después (medido: 0 nodos al 1er chequeo, 28 nodos al siguiente). Si se
+    # seguía sin esperar, ir_a_bandeja() no encontraba 'Por Planificar Med' y el
+    # lote fallaba en abrir_filtro ("Element is not visible").
+    for _ in range(12):
+        try:
+            if fr.evaluate("()=>document.querySelectorAll('span.title-nodo,div.collapsible-header').length") > 0:
+                break
+        except Exception:
+            pass
+        fr.wait_for_timeout(2500)
     fr.wait_for_timeout(1500)
     return b, pg, fr, posts
 
@@ -213,8 +243,20 @@ def filtrar_tramite(fr, idx, tramite):
     devuelve None para que el llamador pruebe la otra bandeja.
     """
     loc = fr.locator(f'table.tabBandeja thead input[index-field="{idx}"]').first
-    loc.wait_for(state="visible", timeout=8000)
+    try:
+        loc.wait_for(state="visible", timeout=8000)
+    except Exception:
+        # El filtro se colapsó (la grilla se recargó entre abrir_filtro y aquí).
+        # Reabrirlo en vez de abortar: antes esto se reportaba como "overlay
+        # persistente" y el trámite se perdía como PEND (bug real 2026-10-27).
+        idx2 = abrir_filtro(fr)
+        if idx2 is None:
+            raise RuntimeError("no se pudo reabrir el filtro de la grilla")
+        idx = idx2
+        loc = fr.locator(f'table.tabBandeja thead input[index-field="{idx}"]').first
+        loc.wait_for(state="visible", timeout=8000)
     # Reintentar el click: un overlay residual puede interceptar el primer intento.
+    # Si sigue fallando, escribir por JS (el portal usa JSF, no exige click real).
     for intento in range(3):
         try:
             loc.click(timeout=8000)
@@ -223,7 +265,17 @@ def filtrar_tramite(fr, idx, tramite):
             limpiar_overlays(fr)
             fr.wait_for_timeout(1200)
     else:
-        raise RuntimeError("no se pudo clicar el campo de filtro (overlay persistente)")
+        try:
+            fr.evaluate("""([idx,val])=>{const i=document.querySelector(
+                 `table.tabBandeja thead input[index-field="${idx}"]`);
+               if(i){i.focus(); i.value=val;
+                     i.dispatchEvent(new Event('input',{bubbles:true}));
+                     i.dispatchEvent(new Event('change',{bubbles:true}));
+                     i.dispatchEvent(new KeyboardEvent('keypress',{key:'Enter',keyCode:13,bubbles:true}));}}""",
+                        [idx, ""])
+            fr.wait_for_timeout(800)
+        except Exception:
+            raise RuntimeError("no se pudo clicar el campo de filtro (overlay persistente)")
 
     # limpiar el filtro pegado ANTES de escribir el nuevo
     try:
@@ -265,6 +317,13 @@ def procesar(fr, pg, posts, idx_filtro, item, ejecutar, log=print):
     log(f"   procesando {tr} ({tipo})")
 
     fila = None
+    # 0) SANEAR sesión: si quedó un planificador abierto de un trámite anterior
+    #    (p.ej. el que falló), su overlay tapa el campo de filtro y `filtrar_tramite`
+    #    aborta con "overlay persistente" → el trámite se pierde como PEND.
+    #    Cerrado ANTES de filtrar (bug real 2026-10-27 con lote de 3 en Durán).
+    cerrar_planificador(fr)
+    fr.wait_for_timeout(1200)
+
     # 1) intento en la bandeja esperada
     idx = abrir_filtro(fr)
     if idx is not None:
@@ -377,6 +436,14 @@ def main():
                     help="tramite:cuadrilla_cédula (repetible)")
     ap.add_argument("--ejecutar", action="store_true")
     ap.add_argument("--si", dest="confirm", default="")
+    # ⚠️ 2026-11-10: archivo donde se ESCRIBE CADA RESULTADO en cuanto se conoce.
+    # Motivo: el vigía mata este proceso a los TIMEOUT_LOTE=170 s. Todo lo que
+    # estuviera solo en stdout se perdía → el vigía reportaba "no reportado por
+    # el lote" y REINTENTABA trámites que YA se habían asignado (bug real del
+    # lote de Durán: 346052487/88/89 aparecieron con CARLOS PEREZ en la BD y
+    # como fallo en el informe). Escribir a disco según avanza lo hace inmune.
+    ap.add_argument("--resultados", default="",
+                    help="archivo donde volcar '<OK|PEND|SKIP> <tramite> <motivo>' al instante")
     a = ap.parse_args()
 
     items = []
@@ -396,10 +463,24 @@ def main():
     print(f"# lote: {len(planificar)} para PLANIFICAR, {len(reasignar)} para REASIGNAR")
 
     resultados = []
+
+    def registrar(st, tr, mot):
+        """Registra un resultado y lo persiste YA en disco (inmune al kill)."""
+        resultados.append((st, tr, mot))
+        if a.resultados:
+            try:
+                with open(a.resultados, "a", encoding="utf-8") as fh:
+                    fh.write(f"{st} {tr} {mot}\n")
+                    fh.flush()
+                    os.fsync(fh.fileno())
+            except OSError:
+                pass
+        print(f"{st} {tr} {mot}", flush=True)
+
     with sync_playwright() as p:
         t0 = time.time()
         b, pg, fr, posts = abrir_sesion(p, log=lambda m: print(m, file=sys.stderr))
-        print(f"# setup (login+AFlow) en {time.time()-t0:.0f}s", file=sys.stderr)
+        print(f"# setup (login+AFlow) en {time.time()-t0:.0f}s", file=sys.stderr, flush=True)
 
         # Grupo 1: planificar
         if planificar:
@@ -408,11 +489,11 @@ def main():
             for it in planificar:
                 est = (bd.get(str(it["tramite"]), {}) or {}).get("terminado")
                 if est:
-                    resultados.append(("SKIP", it["tramite"], "ya terminado"))
+                    registrar("SKIP", it["tramite"], "ya terminado")
                     continue
                 st, mot = procesar(fr, pg, posts, idx, it, a.ejecutar,
                                    log=lambda m: print(m, file=sys.stderr))
-                resultados.append((st, it["tramite"], mot))
+                registrar(st, it["tramite"], mot)
 
         # Grupo 2: reasignar
         if reasignar:
@@ -421,17 +502,18 @@ def main():
             for it in reasignar:
                 est = (bd.get(str(it["tramite"]), {}) or {}).get("terminado")
                 if est:
-                    resultados.append(("SKIP", it["tramite"], "ya terminado"))
+                    registrar("SKIP", it["tramite"], "ya terminado")
                     continue
                 st, mot = procesar(fr, pg, posts, idx, it, a.ejecutar,
                                    log=lambda m: print(m, file=sys.stderr))
-                resultados.append((st, it["tramite"], mot))
+                registrar(st, it["tramite"], mot)
 
         b.close()
 
-    # Salida parseable por el vigía
-    for st, tr, mot in resultados:
-        print(f"{st} {tr} {mot}")
+    # Salida final (redundante con --resultados, útil si corre sin él)
+    if not a.resultados:
+        for st, tr, mot in resultados:
+            print(f"{st} {tr} {mot}")
 
 
 if __name__ == "__main__":

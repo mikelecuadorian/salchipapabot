@@ -34,7 +34,13 @@ def main():
         pg.wait_for_timeout(2000)
         pg.fill("#usuario", USER); pg.fill("#clave", PASS)
         pg.query_selector('button:has-text("INICIAR SESIÓN")').click(timeout=8000)
-        pg.wait_for_timeout(6000)
+        # 17-dic-2026: el home tarda ~13s en pintar los div.grid-app (cascarón de
+        # 1.6KB a los 5s). Antes: sleep fijo de 6s -> el clic en la tarjeta AFlow
+        # no encontraba nada y el iframe nunca aparecía.
+        try:
+            pg.wait_for_selector("div.grid-app", timeout=45000)
+        except Exception:
+            pass
         pg.evaluate("""()=>{document.querySelectorAll('div.grid-app').forEach(e=>{const t=e.querySelector('.title');
           if(t&&/AFlow/i.test(t.innerText)){const r=e.getBoundingClientRect();
             e.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,view:window,
@@ -53,6 +59,15 @@ def main():
             pg.wait_for_timeout(2000)
         if fr is None:
             print("❌ iframe del portal no apareció tras 30s"); sys.exit(5)
+        # 17-dic-2026: el iframe puede aparecer VACÍO y pintar los nodos ~5-9s
+        # después. Esperar a que haya nodos antes de ir a la bandeja.
+        for _ in range(12):
+            try:
+                if fr.evaluate("()=>document.querySelectorAll('span.title-nodo,div.collapsible-header').length") > 0:
+                    break
+            except Exception:
+                pass
+            fr.wait_for_timeout(2500)
         fr.wait_for_timeout(1500)
         fr.evaluate("""()=>{document.querySelectorAll('span.title-nodo,div.collapsible-header,li').forEach(e=>{
           if((e.innerText||'').trim()==='Por Planificar Med'){const r=e.getBoundingClientRect();
