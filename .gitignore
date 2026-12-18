@@ -51,6 +51,7 @@ asignacion/__pycache__/
 *.py.bak*
 *.sh.bak*
 *.sql.bak*
+*.bak_*
 backups/
 diag_puente.sh
 prueba_ab.sh

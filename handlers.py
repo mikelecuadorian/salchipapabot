@@ -1379,3 +1379,233 @@ async def resumen_reclamos_dia_command(update: Update, context: ContextTypes.DEF
     except Exception as e:
         log(f"❌ Error en /resumen_reclamos_dia: {e}")
         await update.message.reply_text(f"❌ Error al generar el resumen de reclamos: {e}")
+
+
+# =====================================================
+# VIGÍA ÚNICO — /vigia (17-dic-2026)
+# =====================================================
+# Administra la tabla `vigia_reglas` (la lee vigia_unico.py cada hora :07).
+#
+#   /vigia                                  → ayuda
+#   /vigia listar [cedula|cuenta|orden]     → lista reglas
+#   /vigia agregar <tipo> <valor> avisar
+#   /vigia agregar <tipo> <valor> asignar <CUADRILLA>
+#   /vigia desactivar <id>
+#   /vigia activar <id>
+#
+# Solo desde el chat de Miguel (VIGIA_CHAT_ID).
+
+VIGIA_CHAT_ID = 917073696     # chat de Miguel (no el user_id de Telegram)
+VIGIA_TIPOS = ("cedula", "cuenta", "orden")
+
+
+def _vigia_es_miguel(update) -> bool:
+    try:
+        return int(update.effective_chat.id) == int(VIGIA_CHAT_ID)
+    except Exception:
+        return False
+
+
+def _vigia_cuadrillas_validas():
+    """Nombres exactos de cuadrilla (de vigia_autoasignar.CUADRILLA_CEDULA)."""
+    try:
+        import sys as _sys
+        if "/root/.hermes/scripts" not in _sys.path:
+            _sys.path.insert(0, "/root/.hermes/scripts")
+        from vigia_autoasignar import CUADRILLA_CEDULA
+        return dict(CUADRILLA_CEDULA)
+    except Exception:
+        return {}
+
+
+VIGIA_AYUDA = (
+    "🧭 *VIGÍA ÚNICO* — administrar reglas\n\n"
+    "`/vigia listar` · `/vigia listar cuenta`\n"
+    "`/vigia agregar cedula 0706367380 avisar`\n"
+    "`/vigia agregar cuenta 200047539024 asignar EDINSON QUIÑONEZ`\n"
+    "`/vigia agregar orden 59558975 asignar ROBERTO BRIONES`\n"
+    "`/vigia desactivar 12`\n"
+    "`/vigia activar 12`\n\n"
+    "• `avisar` = solo avisa por Telegram\n"
+    "• `asignar` = avisa *y* asigna en AFlow a esa cuadrilla\n"
+    "• El destino debe ser el nombre EXACTO de una cuadrilla\n"
+    "• Corre cada hora en el minuto :07"
+)
+
+
+async def vigia_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not _vigia_es_miguel(update):
+        await update.message.reply_text("🔒 Este comando es solo para el jefe.")
+        return
+
+    args = list(context.args or [])
+    if not args:
+        await update.message.reply_text(VIGIA_AYUDA, parse_mode="Markdown")
+        return
+
+    accion = args[0].lower().strip()
+    DB = DB_PATH
+
+    try:
+        con = sqlite3.connect(DB, timeout=30)
+        con.row_factory = sqlite3.Row
+
+        # ── LISTAR ────────────────────────────────────────────────────────────
+        if accion == "listar":
+            filtro = args[1].lower() if len(args) > 1 else None
+            if filtro and filtro not in VIGIA_TIPOS:
+                await update.message.reply_text("❌ tipo inválido. Use: cedula | cuenta | orden")
+                con.close(); return
+            sql = ("SELECT id,tipo,valor,accion,destino,activo,creado_en,nota"
+                   " FROM vigia_reglas")
+            params = ()
+            if filtro:
+                sql += " WHERE tipo=?"
+                params = (filtro,)
+            sql += " ORDER BY tipo, valor"
+            rows = con.execute(sql, params).fetchall()
+            con.close()
+
+            if not rows:
+                await update.message.reply_text("😴 No hay reglas en el vigía.")
+                return
+
+            lineas = [f"🧭 *REGLAS DEL VIGÍA* ({len(rows)})", ""]
+            activos = sum(1 for r in rows if r["activo"])
+            lineas.append(f"✅ activas: {activos} · ⏸️ inactivas: {len(rows)-activos}")
+            lineas.append("")
+            for r in rows:
+                marca = "✅" if r["activo"] else "⏸️"
+                dest = f" → *{r['destino']}*" if r["accion"] == "asignar" else ""
+                lineas.append(
+                    f"{marca} `{r['id']}` · {r['tipo']} `{r['valor']}` · "
+                    f"{r['accion']}{dest}")
+            lineas.append("")
+            lineas.append("_`/vigia desactivar <id>` · `/vigia activar <id>`_")
+            await enviar_en_partes(update, "\n".join(lineas))
+            return
+
+        # ── AGREGAR ───────────────────────────────────────────────────────────
+        if accion == "agregar":
+            # /vigia agregar <tipo> <valor> avisar
+            # /vigia agregar <tipo> <valor> asignar <CUADRILLA...>
+            if len(args) < 4:
+                await update.message.reply_text(
+                    "❌ Falta algo.\n\n"
+                    "`/vigia agregar cedula 0706367380 avisar`\n"
+                    "`/vigia agregar cuenta 200047539024 asignar EDINSON QUIÑONEZ`",
+                    parse_mode="Markdown")
+                con.close(); return
+
+            tipo = args[1].lower().strip()
+            valor = args[2].strip()
+            acc = args[3].lower().strip()
+            resto = " ".join(args[4:]).strip()
+
+            if tipo not in VIGIA_TIPOS:
+                await update.message.reply_text("❌ tipo inválido. Use: cedula | cuenta | orden")
+                con.close(); return
+            if acc not in ("avisar", "asignar"):
+                await update.message.reply_text("❌ acción inválida. Use: avisar | asignar")
+                con.close(); return
+            if not valor.isdigit():
+                await update.message.reply_text(f"❌ `{valor}` no es numérico.", parse_mode="Markdown")
+                con.close(); return
+
+            destino = None
+            if acc == "asignar":
+                if not resto:
+                    await update.message.reply_text(
+                        "❌ Para `asignar` falta la cuadrilla.\n"
+                        "Ej: `/vigia agregar cuenta 200047539024 asignar EDINSON QUIÑONEZ`",
+                        parse_mode="Markdown")
+                    con.close(); return
+                validas = _vigia_cuadrillas_validas()
+                import unicodedata as _ud
+
+                def _n(s):
+                    s = _ud.normalize("NFKD", (s or "").upper())
+                    return "".join(c for c in s if not _ud.combining(c)).strip()
+
+                match = [c for c in validas if _n(c) == _n(resto)]
+                if not match:
+                    await update.message.reply_text(
+                        f"❌ La cuadrilla *{resto}* no existe en AFlow.\n"
+                        f"No la doy de alta con un nombre inventado.",
+                        parse_mode="Markdown")
+                    con.close(); return
+                destino = match[0]
+
+            # duplicado?
+            dup = con.execute(
+                "SELECT id,activo,accion,destino FROM vigia_reglas WHERE tipo=? AND valor=?",
+                (tipo, valor)).fetchone()
+            if dup:
+                await update.message.reply_text(
+                    f"⚠️ Ya existe la regla `{dup['id']}`: {tipo} `{valor}` · "
+                    f"{dup['accion']}"
+                    + (f" → {dup['destino']}" if dup["destino"] else "")
+                    + ("" if dup["activo"] else " (inactiva)")
+                    + "\n\nBorrarla no se puede: use `/vigia desactivar <id>`",
+                    parse_mode="Markdown")
+                con.close(); return
+
+            cur = con.execute(
+                "INSERT INTO vigia_reglas (tipo,valor,accion,destino,activo,creado_por,creado_en)"
+                " VALUES (?,?,?,?,1,?,strftime('%Y-%m-%d %H:%M:%S','now','localtime'))",
+                (tipo, valor, acc, destino, f"telegram:{update.effective_chat.id}"))
+            con.commit()
+            nuevo_id = cur.lastrowid
+            fech = con.execute(
+                "SELECT creado_en FROM vigia_reglas WHERE id=?", (nuevo_id,)).fetchone()[0]
+            con.close()
+
+            await update.message.reply_text(
+                f"✅ *Regla {nuevo_id} creada* — {fech}\n"
+                f"{tipo} `{valor}` · {acc}"
+                + (f" → *{destino}*" if destino else ""),
+                parse_mode="Markdown")
+            log(f"/vigia agregar → id {nuevo_id}: {tipo} {valor} {acc} {destino or ''}")
+            return
+
+        # ── DESACTIVAR / ACTIVAR ──────────────────────────────────────────────
+        if accion in ("desactivar", "activar", "borrar"):
+            if len(args) < 2 or not args[1].isdigit():
+                await update.message.reply_text("❌ Falta el id. Ej: `/vigia desactivar 12`",
+                                                parse_mode="Markdown")
+                con.close(); return
+            rid = int(args[1])
+            row = con.execute("SELECT id,tipo,valor,accion,destino,activo FROM vigia_reglas"
+                              " WHERE id=?", (rid,)).fetchone()
+            if not row:
+                await update.message.reply_text(f"❌ No existe la regla {rid}.")
+                con.close(); return
+
+            if accion == "borrar":
+                await update.message.reply_text(
+                    "🔒 No borro reglas (se pierde el historial).\n"
+                    f"Use `/vigia desactivar {rid}` — deja de correr igual.")
+                con.close(); return
+
+            nuevo = 0 if accion == "desactivar" else 1
+            con.execute(
+                "UPDATE vigia_reglas SET activo=?, modificado_en="
+                "strftime('%Y-%m-%d %H:%M:%S','now','localtime') WHERE id=?",
+                (nuevo, rid))
+            con.commit()
+            con.close()
+
+            etiqueta = "⏸️ desactivada" if nuevo == 0 else "✅ activada"
+            await update.message.reply_text(
+                f"{etiqueta} — regla `{rid}`: {row['tipo']} `{row['valor']}` · "
+                f"{row['accion']}" + (f" → {row['destino']}" if row["destino"] else ""),
+                parse_mode="Markdown")
+            log(f"/vigia {accion} → id {rid} activo={nuevo}")
+            return
+
+        await update.message.reply_text(
+            f"❌ No conozco `{accion}`.\n\n" + VIGIA_AYUDA, parse_mode="Markdown")
+
+    except Exception as e:
+        log(f"❌ Error en /vigia: {e}")
+        await update.message.reply_text(f"❌ Error: {e}")

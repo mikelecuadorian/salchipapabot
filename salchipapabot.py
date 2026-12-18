@@ -104,7 +104,8 @@ from handlers import (
     resumenayer_command, resumenmes_command, resumendia_command,
     sql_command, orden_sap_command,
     resumen_reclamos_dia_command, datos_cuenta_contrato_command,
-    medidor_retirado_command, observacion_sap_command
+    medidor_retirado_command, observacion_sap_command,
+    vigia_command
 )
 from database import (
     buscar_medidor, preguntar_bd
@@ -785,6 +786,7 @@ def main():
     app.add_handler(CommandHandler("orden_sap", orden_sap_command))
     app.add_handler(CommandHandler("observacion_sap", observacion_sap_command))
     app.add_handler(CommandHandler("resumen_reclamos_dia", resumen_reclamos_dia_command))
+    app.add_handler(CommandHandler("vigia", vigia_command))
     
     # Registrar manejadores de mensajes
     app.add_handler(MessageHandler(filters.VOICE, manejar_voz))

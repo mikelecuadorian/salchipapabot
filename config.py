@@ -139,6 +139,7 @@ BOT_COMMANDS = {
     "resumenmes": "Ejecutados de un mes",
     "resumen_reclamos_dia": "Reclamos RECL del día",
     "sql": "Consulta SQL directa",
+    "vigia": "Reglas del vigía (cédula/cuenta/orden)",
 }
 
 # ========== VALIDACIÓN ==========
