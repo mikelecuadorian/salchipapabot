@@ -23,6 +23,19 @@ ESTADO = os.environ.get(
 ORDENES = {
     "42848198": "000042848198 · Instalar medidor · Samborondón",
     "42847925": "000042847925 · Instalar medidor · Samborondón",
+    # 2026-12-02 · pedido de Miguel (Telegram): orden 59552078 → asignar a la
+    # cuadrilla CORREA ORTEGA ANA BELEN (céd. 0926265059).
+    # Verificado al agregarla: NO existe aún en la BD (0 en gestion_tramites,
+    # 0 en recorrido_cuadrillas y 0 en ordenes_sap) → nada que sembrar; el
+    # primer aviso será cuando AReports la cargue.
+    "59552078": "59552078 · asignar a CORREA ORTEGA ANA BELEN",
+}
+
+# Orden SAP -> cuadrilla destino para AUTO-ASIGNAR en AFlow al detectarla.
+# Requiere que el nombre exista EXACTO en vigia_autoasignar.CUADRILLA_CEDULA.
+# Si la asignación falla NO se marca como avisada -> reintenta en la próxima corrida.
+AUTO_ASIGNAR = {
+    "59552078": "CORREA ORTEGA ANA BELEN",
 }
 
 # Permite probar con otras órdenes sin tocar el archivo: VIGIA_ORDENES=38545078
@@ -92,6 +105,36 @@ def main():
             if not fila:
                 continue
             numero_tramite, estado_tram, cuadrilla, f_sol, f_ejec, cliente = fila
+
+            # ── AUTO-ASIGNACIÓN en AFlow (solo ordenes de AUTO_ASIGNAR) ──
+            # 2026-12-02 · Miguel pidio que la orden 59552078 se asigne sola a
+            # la cuadrilla. Si falla, NO se marca 'refleja' -> reintenta.
+            destino_auto = AUTO_ASIGNAR.get(orden)
+            auto_txt = ""
+            if destino_auto and numero_tramite:
+                try:
+                    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+                    import vigia_autoasignar as VA
+                    # El vigia principal carga las credenciales ACIIS en os.environ
+                    try:
+                        from vigia_cedulas_operativo import _cargar_env
+                        _cargar_env()
+                    except Exception:
+                        pass
+                    cedula = VA.CUADRILLA_CEDULA.get(destino_auto.upper())
+                    if not cedula:
+                        auto_txt = f" ⚠️ cuadrilla '{destino_auto}' no esta en el directorio"
+                    else:
+                        ok, det = VA.asignar_en_aflow(numero_tramite, cedula)
+                        if ok:
+                            auto_txt = f" ✅ Asignada sola → {destino_auto} ({det})"
+                        else:
+                            auto_txt = f" ⚠️ Auto-asignacion fallo ({det}) — reintento"
+                            continue  # NO marcar refleja -> reintenta
+                except Exception as e:  # noqa: BLE001
+                    auto_txt = f" ⚠️ Auto-asignacion fallo (error interno: {e}) — reintento"
+                    continue
+
             estado[orden] = "refleja"
             detalle = " · ".join(
                 str(x) for x in [
@@ -101,7 +144,7 @@ def main():
                     f"ejec. {f_ejec}" if f_ejec else None,
                 ] if x
             )
-            avisos.append(f"- **{orden}** → {detalle}  _({origen})_")
+            avisos.append(f"- **{orden}** → {detalle}  _({origen})_{auto_txt}")
     finally:
         conn.close()
         guardar_estado(estado)

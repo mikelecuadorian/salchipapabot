@@ -28,7 +28,9 @@ Uso standalone:
   python3 vigia_autoasignar.py                 # lista el mapa derivado
   python3 vigia_autoasignar.py --dry-run --tramite X --cuadrilla Y
 """
-import os, re, sys, subprocess, unicodedata
+import os, re, sys, subprocess, unicodedata, tempfile, sqlite3
+
+DB = "/data/data/com.termux/files/home/salchipapabot/gestion_medidores.db"
 
 PY = "/root/sap_venv/bin/python3"
 SCRIPT_AUTO = "/root/.hermes/scripts/tools/aflow_asignar_auto.py"  # ← el que usa el vigía
@@ -68,11 +70,21 @@ CUADRILLA_CEDULA = {
 ESTADOS_TERMINADOS = ("LIBERADO", "CERRADO")
 
 TIMEOUT_ACCION = 300
-# El lote hace login UNA vez + ~37 s por trámite. Con el límite de 3 min del cron,
-# el lote se auto-limita a MAX_LOTE trámites por corrida; el resto queda en la cola
-# (`autoasignaciones_pendientes`) y sigue en la corrida siguiente.
-TIMEOUT_LOTE = 170          # < 180 s (límite duro del cron) para poder guardar estado
-MAX_LOTE = 3                # trámites por corrida en modo lote (≈23s + 3×37s ≈ 134s)
+# El lote hace login UNA vez + ~37-40 s por trámite. MAX_LOTE trámites por corrida;
+# el resto queda en la cola (`autoasignaciones_pendientes`) y sigue a la corrida
+# siguiente (el vigía corre a los :05 y :35, así que la cola se drena rápido).
+#
+# ⚠️ 2026-11-10 — por qué el timeout ya NO es crítico:
+# el lote escribe cada resultado a --resultados EN CUANTO LO CONOCE, y si un
+# trámite no viene reportado el vigía comprueba la BD antes de darlo por fallido.
+# Antes, al cortar a los 170 s se perdía TODO lo impreso (stdout bufferizado) y
+# se reintentaban trámites ya asignados (bug del lote de Durán 346052487/88/89).
+#
+# NOTA: el job del vigía (7c3dc8f5c555) NO tiene timeout duro configurado; los
+# "180 s" que se citaban antes eran una suposición. El valor real medido:
+# setup 22 s + ~40 s por trámite. Con 3 trámites: ~142 s típico, 250 s de techo.
+TIMEOUT_LOTE = 250
+MAX_LOTE = 3                # trámites por corrida en modo lote
 
 
 def _norm(s):
@@ -137,11 +149,45 @@ def construir_mapa_autoasignar():
 AUTO_ASIGNAR = construir_mapa_autoasignar()
 
 
-def cuadrilla_de(clave):
-    nombre = AUTO_ASIGNAR.get(clave)
+# ── Mapa dinámico desde la tabla `vigia_reglas` (vigía único, 17-dic-2026) ────
+# El mapa de arriba se deriva del CÓDIGO VIEJO de vigia_cedulas_operativo.py.
+# Cuando el vigía único manda, el destino tiene que salir de la BD.
+# Se consulta una sola vez por proceso y se mezcla con AUTO_ASIGNAR
+# (la tabla manda: si hay conflicto, gana la fila de vigia_reglas).
+def _mapa_desde_bd():
+    try:
+        con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=10)
+        filas = con.execute(
+            "SELECT tipo, valor, destino FROM vigia_reglas"
+            " WHERE activo=1 AND accion='asignar' AND destino IS NOT NULL").fetchall()
+        con.close()
+    except Exception:
+        return {}
+    mapa = {}
+    for tipo, valor, destino in filas:
+        if destino in CUADRILLA_CEDULA:
+            mapa[f"{tipo}:{valor}"] = destino
+    return mapa
+
+
+_MAPA_BD = None
+
+
+def _cuadrilla_dinamica(clave):
+    global _MAPA_BD
+    if _MAPA_BD is None:
+        _MAPA_BD = _mapa_desde_bd()
+    nombre = _MAPA_BD.get(clave) or AUTO_ASIGNAR.get(clave)
     if not nombre:
         return None, None
     return nombre, CUADRILLA_CEDULA.get(nombre)
+
+
+def cuadrilla_de(clave):
+    nombre, cedula = _cuadrilla_dinamica(clave)
+    if not nombre:
+        return None, None
+    return nombre, cedula
 
 
 # ── Estado del trámite en la BD ───────────────────────────────────────────────
@@ -262,25 +308,77 @@ def correr_lote(items, dry_run=False, log=print):
     """
     if dry_run:
         return {str(i["numero_tramite"]): ("OK", "[DRY-RUN] lote simulado") for i in items}
-    args = [PY, SCRIPT_LOTE]
+    args = [PY, "-u", SCRIPT_LOTE]
     for it in items:
         args += ["--item", f'{it["numero_tramite"]}:{it["cuadrilla"]}']
+    # ⚠️ 2026-11-10: el lote escribe cada resultado a disco en cuanto lo conoce.
+    # Sin esto, un timeout a los TIMEOUT_LOTE s mataba el proceso y se perdían
+    # TODOS los resultados ya obtenidos → falsos "no reportado por el lote" y
+    # reintentos de trámites ya asignados.
+    tmpres = tempfile.NamedTemporaryFile(prefix="lote_res_", suffix=".txt",
+                                         delete=False, mode="w", encoding="utf-8")
+    tmpres.close()
+    args += ["--resultados", tmpres.name]
     args += ["--ejecutar", "--si", "CONFIRMO LOTE"]
+
+    def _leer_resultados():
+        out = {}
+        try:
+            with open(tmpres.name, encoding="utf-8") as fh:
+                for linea in fh:
+                    partes = linea.strip().split(" ", 2)
+                    if len(partes) >= 2 and partes[0] in ("OK", "PEND", "SKIP"):
+                        out[partes[1]] = (partes[0], partes[2] if len(partes) > 2 else "")
+        except OSError:
+            pass
+        return out
+
     try:
-        p = subprocess.run(args, capture_output=True, text=True,
-                           timeout=TIMEOUT_LOTE, env=dict(os.environ))
-    except subprocess.TimeoutExpired:
-        log(f"   ⏱️  lote: timeout ({TIMEOUT_LOTE}s)")
-        return {}
-    # Salida parseable: '<OK|PEND|SKIP> <tramite> <motivo>'
-    out = {}
-    for linea in (p.stdout or "").splitlines():
-        partes = linea.strip().split(" ", 2)
-        if len(partes) >= 2 and partes[0] in ("OK", "PEND", "SKIP"):
-            out[partes[1]] = (partes[0], partes[2] if len(partes) > 2 else "")
-    if p.returncode != 0 and not out:
-        log(f"   ❌ lote falló (exit {p.returncode}): {(p.stderr or '')[-200:]}")
-    return out
+        try:
+            p = subprocess.run(args, capture_output=True, text=True,
+                               timeout=TIMEOUT_LOTE, env=dict(os.environ))
+        except subprocess.TimeoutExpired:
+            hechos = _leer_resultados()
+            log(f"   ⏱️  lote: timeout ({TIMEOUT_LOTE}s) — {len(hechos)}/{len(items)} "
+                f"resultado(s) recuperado(s) del disco")
+            return hechos
+        # Salida parseable: '<OK|PEND|SKIP> <tramite> <motivo>'
+        out = _leer_resultados()
+        for linea in (p.stdout or "").splitlines():
+            partes = linea.strip().split(" ", 2)
+            if len(partes) >= 2 and partes[0] in ("OK", "PEND", "SKIP"):
+                out[partes[1]] = (partes[0], partes[2] if len(partes) > 2 else "")
+        if p.returncode != 0 and not out:
+            log(f"   ❌ lote falló (exit {p.returncode}): {(p.stderr or '')[-200:]}")
+        return out
+    finally:
+        try:
+            os.unlink(tmpres.name)
+        except OSError:
+            pass
+
+
+def _bd_confirma_asignado(con, a):
+    """¿La BD ya muestra el trámite con la cuadrilla destino?
+
+    Se usa cuando el lote NO reportó un trámite (timeout/kill): el POST pudo
+    haberse aplicado y perderse la respuesta. Compara la cuadrilla en la BD
+    contra el nombre destino normalizado.
+
+    ⚠️ La BD local puede ir desfasada: si el trámite no está o está vacío, el
+    resultado es False y se reintenta (seguro: el reintento es idempotente).
+    """
+    try:
+        row = con.execute(
+            "SELECT cuadrilla FROM recorrido_cuadrillas WHERE numero_tramite = ?"
+            " ORDER BY id_recorrido DESC LIMIT 1", (str(a["tr"]),)).fetchone()
+    except Exception:
+        return False
+    if not row:
+        return False
+    actual = (row[0] if not isinstance(row, dict) else row["cuadrilla"]) or ""
+    destino = a.get("cuadrilla", "")
+    return _norm(actual).strip() == _norm(destino).strip() and bool(_norm(destino).strip())
 
 
 def _analizar(tr, clave, con, log, visto_por):
@@ -375,6 +473,13 @@ def intentar_autoasignar(nuevos, con, ya_asignados, pendientes=None,
             res = correr_lote(items, dry_run=dry_run, log=log)
             for a in lote:
                 st, mot = res.get(a["tr"], ("PEND", "no reportado por el lote"))
+                # ⚠️ 2026-11-10: si el lote NO reportó este trámite (timeout, kill),
+                # NO asumir fallo: verificarlo en la BD. Puede haberse asignado y
+                # perderse la respuesta (bug del lote de Durán). Si la BD ya lo
+                # tiene con la cuadrilla correcta, es un ÉXITO, no un reintento.
+                if a["tr"] not in res and not dry_run:
+                    if _bd_confirma_asignado(con, a):
+                        st, mot = "OK", "confirmado en la BD (el lote no alcanzó a reportarlo)"
                 if st == "OK":
                     verbo = "Auto-asignado" if a["accion"] == "planificar" else "Auto-reasignado"
                     lineas.append(f"⚙️ *{verbo}*: trámite `{a['tr']}` → *{a['cuadrilla']}*")

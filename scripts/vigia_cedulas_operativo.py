@@ -252,8 +252,12 @@ CUENTAS_CONTRATO = {
     #     por un trámite NUEVO.
     #   201020805853 → 0 en recorrido_cuadrillas y 0 en gestion_tramites.
     #     Nada que sembrar; el primer aviso será el trámite que cree CNEL.
+    #   2026-11-19 · CORRECCIÓN de Miguel (Telegram): esta cuenta iba a JIMMY
+    #     VELIZ, debe ir a CARLOS PEREZ. Se reasigna el recordatorio (sigue sin
+    #     trámites en la BD: 0 en recorrido_cuadrillas y 0 en gestion_tramites,
+    #     verificado hoy → nada que sembrar).
     "201020690834": "Planificar y ASIGNAR a la cuadrilla JIMMY VELIZ",
-    "201020805853": "Planificar y ASIGNAR a la cuadrilla JIMMY VELIZ",
+    "201020805853": "Planificar y ASIGNAR a la cuadrilla CARLOS PEREZ",
     # 2026-10-22 · pedido de Miguel: si sale un trámite → planificar y asignar a
     # la cuadrilla BRYAN ACOSTA (nombre EXACTO en CUADRILLA_CEDULA, céd.
     # 0923465934).
@@ -301,6 +305,127 @@ CUENTAS_CONTRATO = {
     # recorrido_cuadrillas y 0 en gestion_tramites → nada que sembrar en el
     # estado; el primer aviso será el trámite nuevo que cree CNEL.
     "201020983080": "Planificar y ASIGNAR a la cuadrilla JULIO CUZCO",
+    # 2026-11-09 · pedido de Miguel (Telegram): 11 cuentas a la cuadrilla
+    # CARLOS PEREZ. Se vigila que salga un trámite y, al aparecer, el vigía
+    # PLANIFICA y ASIGNA en AFlow a esa cuadrilla (nombre exacto de
+    # CUADRILLA_CEDULA). Antes de sembrar el estado se verificó cuántos
+    # trámites ya tenían; ver nota al pie de este bloque.
+    "200045600406": "Planificar y ASIGNAR a la cuadrilla CARLOS PEREZ",
+    "200046357550": "Planificar y ASIGNAR a la cuadrilla CARLOS PEREZ",
+    "200045792492": "Planificar y ASIGNAR a la cuadrilla CARLOS PEREZ",
+    "200046910283": "Planificar y ASIGNAR a la cuadrilla CARLOS PEREZ",
+    "200045482961": "Planificar y ASIGNAR a la cuadrilla CARLOS PEREZ",
+    "201019290117": "Planificar y ASIGNAR a la cuadrilla CARLOS PEREZ",
+    "200045874811": "Planificar y ASIGNAR a la cuadrilla CARLOS PEREZ",
+    "200046588576": "Planificar y ASIGNAR a la cuadrilla CARLOS PEREZ",
+    "200046596140": "Planificar y ASIGNAR a la cuadrilla CARLOS PEREZ",
+    "200045727530": "Planificar y ASIGNAR a la cuadrilla CARLOS PEREZ",
+    "200046851537": "Planificar y ASIGNAR a la cuadrilla CARLOS PEREZ",
+    # 2026-11-10 · pedido de Miguel (Telegram): 2 cuentas → trámite nuevo se
+    # planifica y ASIGNA a CARLOS PEREZ (céd. 0926550781).
+    #   **201020957415** — WENDY ELIZABETH HERRERA PINO (céd. 951524081),
+    #     URB. PEON DEL RIO MZ-B4 SL-01, DIVINO NIÑO. YA tiene `345456578`
+    #     (32 - Factibilidad de servicio, ejecutado 29-oct 10:04, accion_ejecutada=SI,
+    #     estado 1 - Liberados) y ya la hizo CARLOS PEREZ. Se siembra en estado.
+    #   **201020960807** — MENBURG S.A. (RUC 991308229001), misma dirección.
+    #     YA tiene `345456571` (32 - Factibilidad, ejecutado 29-oct 10:04,
+    #     accion_ejecutada=SI, 1 - Liberados) por CARLOS PEREZ. Se siembra.
+    #   En ambas el próximo aviso será la INSTALACIÓN que cree CNEL.
+    "201020957415": "Planificar y ASIGNAR a la cuadrilla CARLOS PEREZ",
+    "201020960807": "Planificar y ASIGNAR a la cuadrilla CARLOS PEREZ",
+    # 2026-11-11 · pedido de Miguel (Telegram): 4 cuentas → trámite NUEVO se
+    # planifica y ASIGNA a la cuadrilla ROBERTO BRIONES (nombre EXACTO en
+    # CUADRILLA_CEDULA, céd. 1203218654 → el auto-asignado la reconoce).
+    # Cliente: MANUEL ANTONIO BRAVO CALLE. Verificado en la BD local al
+    # agregarlas: cada cuenta YA tiene UNA factibilidad EJECUTADA el 30-oct-2026
+    # por JULIO CUZCO (accion_ejecutada=SI, estado 1 - Liberados):
+    #   201020970996 → trámite 345529123 · solicitud 59515637
+    #   201020970988 → trámite 345529122 · solicitud 59516509
+    #   201020970970 → trámite 345529121 · solicitud 59516972
+    #   201020970962 → trámite 345529124 · solicitud 59514722
+    # Se siembran en el estado (avisados + ejecutados) para que NO dispare aviso
+    # falso con la factibilidad ya hecha; el próximo aviso será la INSTALACIÓN
+    # que cree CNEL.
+    # ⚠️ NO se pudo confirmar en el portal AFlow: `aflow_buscar_tramite.py`
+    # devolvió 0 filas TAMBIÉN para el trámite de control 345529123 (que sí
+    # existe) → falso negativo del buscador, no prueba de ausencia.
+    "201020970996": "Planificar y ASIGNAR a la cuadrilla ROBERTO BRIONES",
+    "201020970988": "Planificar y ASIGNAR a la cuadrilla ROBERTO BRIONES",
+    "201020970970": "Planificar y ASIGNAR a la cuadrilla ROBERTO BRIONES",
+    "201020970962": "Planificar y ASIGNAR a la cuadrilla ROBERTO BRIONES",
+    # 2026-11-11 · pedido de Miguel (Telegram): cuenta nueva → trámite NUEVO se
+    # planifica y ASIGNA a la cuadrilla CARLOS PEREZ (céd. 0926550781, nombre
+    # EXACTO en CUADRILLA_CEDULA).
+    # Verificado en la BD local al agregarla: **0 trámites** (0 en
+    # recorrido_cuadrillas y 0 en gestion_tramites) → NADA que sembrar en el
+    # estado; el primer aviso será el trámite que cree CNEL.
+    # (Las otras 2 del pedido, 201020957415 y 201020960807, YA estaban desde el
+    #  2026-11-10 con el mismo recordatorio de CARLOS PEREZ → no se duplican.)
+    "201021059112": "Planificar y ASIGNAR a la cuadrilla CARLOS PEREZ",
+    # 2026-11-19 · pedido de Miguel (Telegram): cuenta nueva → trámite NUEVO se
+    # planifica y ASIGNA a la cuadrilla CARLOS PEREZ (céd. 0926550781).
+    # Verificado en la BD local al agregarla: YA tenía el trámite `344637015`
+    # (cliente EVA LEONOR SUAREZ SUAREZ), ya EJECUTADO (accion_ejecutada=SI,
+    # estado `1 - Liberados`) y ya asignado a CARLOS PEREZ → se siembra en el
+    # estado (avisados + ejecutados) para que NO dispare aviso falso; el próximo
+    # aviso será por un trámite NUEVO que cree CNEL.
+    "200047539024": "Planificar y ASIGNAR a la cuadrilla CARLOS PEREZ",
+    # 2026-11-11 · pedido de Miguel (Telegram): cuenta nueva → trámite NUEVO se
+    # planifica y ASIGNA a la cuadrilla CARLOS PEREZ (céd. 0926550781).
+    # Verificado en la BD local al agregarla: **0 trámites** (0 en
+    # recorrido_cuadrillas y 0 en gestion_tramites) → NADA que sembrar en el
+    # estado; el primer aviso será el trámite que cree CNEL.
+    "201020793612": "Planificar y ASIGNAR a la cuadrilla CARLOS PEREZ",
+    # 2026-11-11 · pedido de Miguel (Telegram): cuenta 201020431940 → trámite
+    # NUEVO se planifica y ASIGNA a DARWIN INDACOCHEA (céd. 0916893340, nombre
+    # EXACTO en CUADRILLA_CEDULA).
+    # Historial verificado en la BD local al agregarla: 2 trámites YA ejecutados
+    # y liberados (343433628 "Instalar medidor" por VICENTE GONZALEZ el 22-sep y
+    # 343184064 "Factibilidad" por JIMMY VELIZ el 18-sep, cliente JONATHAN
+    # ADRIAN MACIAS SOLORZANO). Se siembran en el estado para no avisar de
+    # trámites viejos; el vigía NO los reasigna (ya están cerrados).
+    "201020431940": "Planificar y ASIGNAR a la cuadrilla DARWIN INDACOCHEA",
+    # 2026-11-26 · pedido de Miguel (Telegram): cuenta 200047641390 (cliente OLGA
+    # JANETH RAMIREZ CORNEJO, céd. 914634811) → trámite NUEVO se planifica y
+    # ASIGNA a EDINSON QUIÑONEZ (céd. 1206588558, nombre EXACTO en
+    # CUADRILLA_CEDULA).
+    # Historial verificado en la BD local al agregarla: 1 trámite YA ejecutado y
+    # liberado (`315399025`, "87 - Cambio de Prot/Accesorios", ejecutado
+    # 2025-09-04 por la MISMA cuadrilla EDINSON QUIÑONEZ, CDLA. EL RECREO I
+    # MZ-118 SL-25). Se siembra en el estado para no avisar de un trámite de hace
+    # 14 meses; el vigía NO lo reasigna (ya está cerrado).
+    "200047641390": "Planificar y ASIGNAR a la cuadrilla EDINSON QUIÑONEZ",
+    # 2026-11-26 · pedido de Miguel (Telegram): cuenta 201021006568 → trámite
+    # NUEVO se planifica y ASIGNA a ROBERTO BRIONES (céd. 1203218654, nombre
+    # EXACTO en CUADRILLA_CEDULA).
+    # OJO — esta cuenta también estuvo en `vigia_cuentas_asignar.py` apuntando a
+    # TOMMY SAMANIEGO, pero el 26-nov-2026 Miguel pidió QUITARLO ("quita lo de
+    # tommy para que no exista error"): su dict `CUENTAS` quedó vacío. Ahora el
+    # ÚNICO vigía con destino sobre esta cuenta es ESTE (ROBERTO BRIONES).
+    # Verificado en la BD local al agregarla: **0 trámites** (0 en
+    # recorrido_cuadrillas y 0 en gestion_tramites) → NADA que sembrar en el
+    # estado; el primer aviso será el trámite que cree CNEL.
+    "201021006568": "Planificar y ASIGNAR a la cuadrilla ROBERTO BRIONES",
+    # 2026-12-01 · pedido de Miguel (Telegram): cuenta 201021048289 → trámite
+    # NUEVO se planifica y ASIGNA a ROBERTO BRIONES (céd. 1203218654).
+    # Verificado en la BD local al agregarla: **0 trámites** (0 en
+    # recorrido_cuadrillas, 0 en gestion_tramites y 0 en ordenes_sap) → NADA
+    # que sembrar en el estado; el primer aviso será el trámite que cree CNEL.
+    # Va SOLO aquí (no en vigia_cuentas_asignar.py) para no repetir el
+    # ping-pong de reasignaciones del 26-nov.
+    "201021048289": "Planificar y ASIGNAR a la cuadrilla ROBERTO BRIONES",
+    # 2026-11-26 · pedido de Miguel (Telegram): cuenta 201021236363 → trámite
+    # NUEVO se planifica y ASIGNA a CARLOS PEREZ (céd. 0926550781).
+    # Verificado en la BD local al agregarla: **0 trámites** (0 en
+    # recorrido_cuadrillas y 0 en gestion_tramites) → NADA que sembrar en el
+    # estado; el primer aviso será el trámite que cree CNEL.
+    "201021236363": "Planificar y ASIGNAR a la cuadrilla CARLOS PEREZ",
+    # 2026-12-02 · pedido de Miguel (Telegram): cuenta 201021219564 → trámite
+    # NUEVO se planifica y ASIGNA a ROBERTO BRIONES (céd. 1203218654).
+    # Verificado en la BD local al agregarla: **0 trámites** (0 en
+    # recorrido_cuadrillas, 0 en gestion_tramites) → NADA que sembrar en el
+    # estado; el primer aviso será el trámite que cree CNEL.
+    "201021219564": "Planificar y ASIGNAR a la cuadrilla ROBERTO BRIONES",
 }
 
 # RECORDATORIO por CÉDULA (mismo patrón que CUENTAS_CONTRATO). Cuando aparece un

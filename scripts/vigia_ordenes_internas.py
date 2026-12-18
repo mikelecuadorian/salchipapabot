@@ -29,24 +29,43 @@ ESTADO = os.environ.get(
     "VIGIA_ESTADO", os.path.expanduser("~/.hermes/scripts/.vigia_ordenes_internas_estado.json")
 )
 
-# numero_solicitud (ORDEN INTERNA) -> destino
+# ♻️ 2026-12-02 · PROCESO DADO DE BAJA a pedido de Miguel.
+#
+# Las 3 órdenes quedaron resueltas:
+#   80122148 → trámite 345527525 ✅ asignada (29-oct)
+#   80121602 → trámite 345527548 ✅ asignada (29-oct)
+#   80122106 → NUNCA apareció en la BD (detectada_en: null desde el 6-nov,
+#              26 días esperando). Miguel confirmó: «la última ya no va a salir».
+#
+# ⚠️ Las listas quedan VACÍAS a propósito. El cron (`3e6d2259bd67`, :25 cada
+# hora) sigue existiendo y sale en silencio (exit 0) — así queda el hueco
+# listo para la próxima orden interna que Miguel quiera vigilar, sin tener que
+# recrear job ni wrapper.
+#
+# PARA REACTIVAR: agregar la orden a AMBOS dicts con el nombre EXACTO de
+# vigia_autoasignar.CUADRILLA_CEDULA y borrar su entrada (si quedó) en
+# `.vigia_ordenes_internas_estado.json`.
 ORDENES = {
-    "80122148": "CARLOS MIRANDA MOLESTINA",
-    "80121602": "CARLOS MIRANDA MOLESTINA",
-    # 2026-11-06 · pedido de Miguel: si aparece esta orden interna, asignar a
-    # la cuadrilla CARLOS PEREZ. Verificado al agregarla: 0 registros en
-    # recorrido_cuadrillas y 0 en gestion_tramites → nada que sembrar en el
-    # estado; el primer aviso será la orden nueva que cargue AReports.
-    # Nombre EXACTO verificado en la BD: 'CARLOS PEREZ' (sin segundo apellido).
-    "80122106": "CARLOS PEREZ",
+    # 07-dic-2026 · pedido de Miguel (Telegram): vigilar 2 órdenes → ROBERTO BRIONES.
+    "59558975": "ROBERTO BRIONES",
+    "59554217": "ROBERTO BRIONES",
+    # 17-dic-2026 · pedido de Miguel (Telegram): orden 58867945 → EDINSON QUIÑONEZ.
+    # Aún NO existe en la BD (ni gestion_tramites ni recorrido_cuadrillas) al alta.
+    "58867945": "EDINSON QUIÑONEZ",
 }
+
 
 # Órdenes que además se AUTO-ASIGNAN en AFlow al detectarlas (no solo avisan).
 # Requiere que el destino sea una cuadrilla válida del directorio de
 # vigia_autoasignar.py. Si la asignación falla, el módulo reintenta.
 AUTO_ASIGNAR_ORDENES = {
-    "80122106": "CARLOS PEREZ",
+    # 07-dic-2026 · pedido de Miguel: al detectarlas, asignar solo a ROBERTO BRIONES.
+    "59558975": "ROBERTO BRIONES",
+    "59554217": "ROBERTO BRIONES",
+    # 17-dic-2026 · orden 58867945 → al aparecer, asignar a EDINSON QUIÑONEZ.
+    "58867945": "EDINSON QUIÑONEZ",
 }
+
 
 # Aviso de "sigue sin trámite" a las N horas de estar detectada
 HORAS_ESPERA_TRAMITE = 24
