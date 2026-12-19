@@ -3,7 +3,7 @@
 # CÓDIGO PRINCIPAL DEL BOT
 # =====================================================
 
-from telegram.ext import Application, CommandHandler, MessageHandler, filters
+from telegram.ext import Application, CommandHandler, MessageHandler, filters, CallbackQueryHandler
 from telegram import BotCommand
 from openai import OpenAI
 import re
@@ -105,7 +105,7 @@ from handlers import (
     sql_command, orden_sap_command,
     resumen_reclamos_dia_command, datos_cuenta_contrato_command,
     medidor_retirado_command, observacion_sap_command,
-    vigia_command
+    vigia_command, vigia_cuadrilla_callback
 )
 from database import (
     buscar_medidor, preguntar_bd
@@ -427,6 +427,16 @@ async def procesar_mensaje(update, context, mensaje):
         await tramite_command(update, context)
         return
     
+    # ===== DETECTAR COMANDO /vigia (inline, con o sin tilde: /vigía) =====
+    # El autocorrector convierte /vigia → /vigía; Telegram entonces NO lo
+    # entrega como CommandHandler y cae acá como texto. Lo atendemos igual.
+    if _cmd.startswith('/vigia'):
+        partes = mensaje.split(maxsplit=1)
+        context.args = partes[1].split() if len(partes) > 1 else []
+        from handlers import vigia_command
+        await vigia_command(update, context)
+        return
+
     # ===== DETECTAR COMANDO /solicitud (inline) =====
     if _cmd.startswith('/solicitud'):
         partes = mensaje.split(maxsplit=1)
@@ -787,6 +797,7 @@ def main():
     app.add_handler(CommandHandler("observacion_sap", observacion_sap_command))
     app.add_handler(CommandHandler("resumen_reclamos_dia", resumen_reclamos_dia_command))
     app.add_handler(CommandHandler("vigia", vigia_command))
+    app.add_handler(CallbackQueryHandler(vigia_cuadrilla_callback, pattern=r"^vr\|"))
     
     # Registrar manejadores de mensajes
     app.add_handler(MessageHandler(filters.VOICE, manejar_voz))

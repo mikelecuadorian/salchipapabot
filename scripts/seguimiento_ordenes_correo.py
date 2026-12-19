@@ -80,6 +80,18 @@ RE_RESPUESTA = re.compile(r"^\s*(re|rv|fw|fwd)\s*:", re.I)
 REMITENTE = "normalizacionart@gmail.com"
 DESTINATARIO = "antonio.morales@cnel.gob.ec"   # Ing. Gustavo Antonio Morales, CNEL
 
+# ── Lista blanca de REMITENTES a los que el bot SÍ responde (regla R2) ─────────
+# Miguel (19-dic-2026): "cambiamos esa regla o mejor agreguemos a Carolina
+# González. Si necesitamos de alguien más, vamos agregando poco a poco."
+# Antes R2 solo aceptaba a Antonio Morales; ahora es una lista blanca que se
+# amplía de a una dirección — NO se abre a todo @cnel.gob.ec.
+#   Antonio Morales  → antonio.morales@cnel.gob.ec
+#   Carolina González → carolina.gonzalez@cnel.gob.ec (agregada 19-dic-2026)
+REMITENTES_AUTORIZADOS = {
+    "antonio.morales@cnel.gob.ec",
+    "carolina.gonzalez@cnel.gob.ec",
+}
+
 # 🚫 BUZONES MUERTOS — nunca copiar, aunque vengan en el hilo original.
 # Miguel (13-nov-2026): "sacala de la lista de destinatarios para siempre".
 # `callcentergye@cnel.gob.ec` rebota con 554 5.7.1 Invalid-Recipient: la dirección
@@ -286,18 +298,20 @@ def ultimo_del_hilo(correo_id):
 
 
 def _es_de_antonio(correo_id):
-    """True si el ÚLTIMO correo del hilo lo envió antonio.morales@cnel.gob.ec."""
+    """True si el ÚLTIMO correo del hilo lo envió alguien de REMITENTES_AUTORIZADOS."""
     import email
     from email import policy
     from email.utils import getaddresses
 
     try:
-        mime = himalaya(["message", "export", correo_id, "--full", "-a", CUENTA])
+        mime = himalaya(["message", "export", str(correo_id), "--full", "-a", CUENTA])
         msg = email.message_from_string(mime, policy=policy.default)
     except Exception:
         return False
     frm = [a for _, a in getaddresses([msg.get("From", "")]) if a]
-    return bool(frm) and frm[0].lower() == DESTINATARIO.lower()
+    if not frm:
+        return False
+    return frm[0].lower() in {x.lower() for x in REMITENTES_AUTORIZADOS}
 
 
 def enviar_correo(asunto_original, cuerpo, correo_id=None):
@@ -306,7 +320,8 @@ def enviar_correo(asunto_original, cuerpo, correo_id=None):
     Reglas de Miguel (5-nov-2026):
       R1. Si el correo pertenece a un hilo, se responde al ÚLTIMO del hilo.
       R2. Solo se envía automáticamente si ese último correo lo mandó
-          antonio.morales@cnel.gob.ec. En cualquier otro caso NO se envía.
+          alguien de REMITENTES_AUTORIZADOS (Antonio Morales, Carolina González).
+          En cualquier otro caso NO se envía.
     """
     asunto = asunto_original if asunto_original.lower().startswith("re:") \
         else f"Re: {asunto_original}"
@@ -332,7 +347,8 @@ def enviar_correo(asunto_original, cuerpo, correo_id=None):
 
     # R2: filtro — solo si el último del hilo es de Antonio Morales
     if objetivo and not _es_de_antonio(objetivo):
-        return False, "OMITIDO: el último correo del hilo no es de antonio.morales@cnel.gob.ec"
+        return False, ("OMITIDO: el último correo del hilo no es de un remitente"
+                       " autorizado (Antonio Morales / Carolina González)")
 
     to_list, cc_list = ([], [])
     if objetivo:

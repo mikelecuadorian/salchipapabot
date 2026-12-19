@@ -1393,28 +1393,46 @@ async def resumen_reclamos_dia_command(update: Update, context: ContextTypes.DEF
 #   /vigia desactivar <id>
 #   /vigia activar <id>
 #
-# Solo desde el chat de Miguel (VIGIA_CHAT_ID).
+# Solo desde chats/usuarios autorizados.
+#   VIGIA_CHAT_IDS  → chat_id (DM: chat_id == user_id del destinatario)
+#   VIGIA_USER_IDS  → user_id de la persona (sirve también si escribe en grupo)
 
-VIGIA_CHAT_ID = 917073696     # chat de Miguel (no el user_id de Telegram)
+VIGIA_CHAT_IDS = (917073696,)
+VIGIA_USER_IDS = (917073696, 7118001852)   # Miguel + autorizado (7118001852)
+VIGIA_CHAT_ID = VIGIA_CHAT_IDS[0]          # compatibilidad (referencias viejas)
 VIGIA_TIPOS = ("cedula", "cuenta", "orden")
 
 
 def _vigia_es_miguel(update) -> bool:
+    """Autoriza si el chat O el usuario están en las listas."""
     try:
-        return int(update.effective_chat.id) == int(VIGIA_CHAT_ID)
+        if int(update.effective_chat.id) in [int(x) for x in VIGIA_CHAT_IDS]:
+            return True
     except Exception:
-        return False
+        pass
+    try:
+        u = update.effective_user
+        if u and int(u.id) in [int(x) for x in VIGIA_USER_IDS]:
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def _vigia_cuadrillas_validas():
     """Nombres exactos de cuadrilla (de vigia_autoasignar.CUADRILLA_CEDULA)."""
     try:
-        import sys as _sys
-        if "/root/.hermes/scripts" not in _sys.path:
-            _sys.path.insert(0, "/root/.hermes/scripts")
+        import sys as _sys, os as _os
+        # El bot corre sin proot: /root/.hermes/scripts NO es accesible para su
+        # uid (ModuleNotFoundError). La copia propia vive en scripts/ del bot.
+        _base = _os.path.dirname(_os.path.abspath(__file__))
+        for _p in (_os.path.join(_base, "scripts"), "/root/.hermes/scripts"):
+            if _p not in _sys.path:
+                _sys.path.insert(0, _p)
         from vigia_autoasignar import CUADRILLA_CEDULA
         return dict(CUADRILLA_CEDULA)
-    except Exception:
+    except Exception as e:
+        log(f"❌ _vigia_cuadrillas_validas: {type(e).__name__}: {e}")
         return {}
 
 
@@ -1515,17 +1533,37 @@ async def vigia_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             destino = None
             if acc == "asignar":
                 if not resto:
+                    # Sin cuadrilla → mostrar botones con las 23 para elegir
+                    validas_all = _vigia_cuadrillas_validas()
+                    if not validas_all:
+                        await update.message.reply_text(
+                            "❌ No pude cargar la lista de cuadrillas (import falló).",
+                            parse_mode="Markdown")
+                        con.close(); return
+                    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+                    nombres = sorted(validas_all)
+                    botones = []
+                    fila = []
+                    for i, nom in enumerate(nombres):
+                        fila.append(InlineKeyboardButton(
+                            nom, callback_data=f"vr|{tipo}|{valor}|{nom}"))
+                        if len(fila) == 2:
+                            botones.append(fila); fila = []
+                    if fila:
+                        botones.append(fila)
+                    teclado = InlineKeyboardMarkup(botones)
                     await update.message.reply_text(
-                        "❌ Para `asignar` falta la cuadrilla.\n"
-                        "Ej: `/vigia agregar cuenta 200047539024 asignar EDINSON QUIÑONEZ`",
-                        parse_mode="Markdown")
+                        f"👷 ¿A qué cuadrilla asigno *{tipo} `{valor}`*?\n"
+                        f"Tocá una ({len(nombres)}):",
+                        reply_markup=teclado, parse_mode="Markdown")
                     con.close(); return
                 validas = _vigia_cuadrillas_validas()
                 import unicodedata as _ud
 
                 def _n(s):
                     s = _ud.normalize("NFKD", (s or "").upper())
-                    return "".join(c for c in s if not _ud.combining(c)).strip()
+                    s = "".join(c for c in s if not _ud.combining(c))
+                    return " ".join(s.split())   # colapsa espacios repetidos
 
                 match = [c for c in validas if _n(c) == _n(resto)]
                 if not match:
@@ -1609,3 +1647,63 @@ async def vigia_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as e:
         log(f"❌ Error en /vigia: {e}")
         await update.message.reply_text(f"❌ Error: {e}")
+
+
+# =====================================================
+# VIGÍA — botón de cuadrilla (callback vr|tipo|valor|cuadrilla)
+# =====================================================
+async def vigia_cuadrilla_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Crea la regla cuando el usuario toca un botón de cuadrilla."""
+    q = update.callback_query
+    try:
+        await q.answer()
+    except Exception:
+        pass
+    if not _vigia_es_miguel(update):
+        await q.message.reply_text("🔒 Este comando es solo para el jefe.")
+        return
+
+    data = (q.data or "").split("|")
+    if len(data) != 4 or data[0] != "vr":
+        return
+    _, tipo, valor, cuadrilla = data
+
+    try:
+        con = sqlite3.connect(DB_PATH, timeout=30)
+        con.row_factory = sqlite3.Row
+
+        dup = con.execute(
+            "SELECT id,activo,accion,destino FROM vigia_reglas WHERE tipo=? AND valor=?",
+            (tipo, valor)).fetchone()
+        if dup:
+            await q.edit_message_text(
+                f"⚠️ Ya existe la regla `{dup['id']}`: {tipo} `{valor}` · "
+                f"{dup['accion']}"
+                + (f" → {dup['destino']}" if dup["destino"] else "")
+                + ("" if dup["activo"] else " (inactiva)")
+                + "\n\nBorrarla no se puede: use `/vigia desactivar <id>`",
+                parse_mode="Markdown")
+            con.close(); return
+
+        cur = con.execute(
+            "INSERT INTO vigia_reglas (tipo,valor,accion,destino,activo,creado_por,creado_en)"
+            " VALUES (?,?,'asignar',?,1,?,strftime('%Y-%m-%d %H:%M:%S','now','localtime'))",
+            (tipo, valor, cuadrilla, f"telegram:{q.message.chat.id}"))
+        con.commit()
+        nuevo_id = cur.lastrowid
+        fech = con.execute(
+            "SELECT creado_en FROM vigia_reglas WHERE id=?", (nuevo_id,)).fetchone()[0]
+        con.close()
+
+        await q.edit_message_text(
+            f"✅ *Regla {nuevo_id} creada* — {fech}\n"
+            f"{tipo} `{valor}` · asignar → *{cuadrilla}*\n\n"
+            f"⏰ El vigía revisa cada hora (al :07).",
+            parse_mode="Markdown")
+        log(f"/vigia botón → id {nuevo_id}: {tipo} {valor} asignar {cuadrilla}")
+    except Exception as e:
+        log(f"❌ Error creación de regla por botón: {e}")
+        try:
+            await q.edit_message_text(f"❌ Error: {e}")
+        except Exception:
+            pass
